@@ -1,0 +1,10 @@
+flask
+flask_sqlalchemy
+sqlalchemy
+pandas
+openpyxl
+pillow
+opencv-python
+numpy
+ultralytics
+pytesseract

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Webcam ID Capture</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; margin:20px; }
+    #videoWrap { display:flex; gap:20px; align-items:flex-start; }
+    video { border:1px solid #ccc; border-radius:6px; max-width: 640px; }
+    canvas { display:none; }
+    .panel { max-width: 420px; }
+    .result-box { white-space:pre-wrap; background:#f7f7f7; padding:10px; border-radius:6px; min-height:60px; }
+    button { padding:8px 12px; margin:6px 0; cursor:pointer; }
+    img.cropped-preview { max-width: 100%; border-radius:6px; border:1px solid #ddd; }
+  </style>
+</head>
+<body>
+  <h2>Webcam ID Capture & OCR</h2>
+  <p>Allow webcam, position ID card inside the frame and press <strong>Capture</strong>.</p>
+
+  <div id="videoWrap">
+    <div>
+      <video id="video" autoplay playsinline></video>
+      <div style="margin-top:8px;">
+        <button id="captureBtn">Capture</button>
+        <button id="autoBtn">Start Auto (3s)</button>
+        <button id="stopAutoBtn" disabled>Stop Auto</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h4>OCR Result</h4>
+      <div class="result-box" id="ocrResult">No capture yet.</div>
+
+      <h4>Cropped ID (if found)</h4>
+      <div id="cropPreview">
+        <em>No crop yet.</em>
+      </div>
+
+      <h4>Confidence</h4>
+      <div id="confidence">N/A</div>
+    </div>
+  </div>
+
+  <canvas id="canvas"></canvas>
+
+<script>
+(async () => {
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const captureBtn = document.getElementById('captureBtn');
+  const ocrResult = document.getElementById('ocrResult');
+  const cropPreview = document.getElementById('cropPreview');
+  const confidenceEl = document.getElementById('confidence');
+  const autoBtn = document.getElementById('autoBtn');
+  const stopAutoBtn = document.getElementById('stopAutoBtn');
+  let autoInterval = null;
+
+  // ask for camera
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    video.srcObject = stream;
+    await new Promise(res => video.onloadedmetadata = res);
+  } catch (err) {
+    alert('Could not access camera: ' + err.message);
+    return;
+  }
+
+  function captureAndSend() {
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/png');
+
+    // show "processing"
+    ocrResult.textContent = 'Processing...';
+    confidenceEl.textContent = 'N/A';
+    cropPreview.innerHTML = '<em>Processing...</em>';
+
+   fetch('/webcam_process', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ image: dataUrl })
+})
+
+    .then(r => r.json())
+    .then(json => {
+      if (!json.success) {
+        ocrResult.textContent = 'Error: ' + (json.error || 'unknown');
+        cropPreview.innerHTML = '<em>—</em>';
+        confidenceEl.textContent = 'N/A';
+        return;
+      }
+      ocrResult.textContent = json.extracted_text || '(no text found)';
+      confidenceEl.textContent = (json.detection_confidence ? (json.detection_confidence.toFixed(3)) : '0.000');
+      if (json.cropped_image) {
+        cropPreview.innerHTML = `<img class="cropped-preview" src="${json.cropped_image}" alt="cropped id">`;
+      } else {
+        cropPreview.innerHTML = '<em>No cropped ID found</em>';
+      }
+    })
+    .catch(err => {
+      ocrResult.textContent = 'Request error: ' + err.message;
+      cropPreview.innerHTML = '<em>—</em>';
+      confidenceEl.textContent = 'N/A';
+    });
+  }
+
+  captureBtn.addEventListener('click', captureAndSend);
+
+  autoBtn.addEventListener('click', () => {
+    if (autoInterval) return;
+    captureAndSend();
+    autoInterval = setInterval(captureAndSend, 3000); // every 3 seconds
+    autoBtn.disabled = true;
+    stopAutoBtn.disabled = false;
+  });
+
+  stopAutoBtn.addEventListener('click', () => {
+    if (autoInterval) {
+      clearInterval(autoInterval);
+      autoInterval = null;
+      autoBtn.disabled = false;
+      stopAutoBtn.disabled = true;
+    }
+  });
+
+})();
+</script>
+</body>
+</html>
